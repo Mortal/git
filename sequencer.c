@@ -1560,7 +1560,8 @@ static int try_to_commit(struct repository *r,
 			strbuf_addstr(msg, orig_message);
 			hook_commit = "HEAD";
 		}
-		author = amend_author = get_author(message);
+		if (!author)
+			author = amend_author = get_author(message);
 		repo_unuse_commit_buffer(r, current_head,
 					 message);
 		if (!author) {
@@ -2419,7 +2420,7 @@ static int do_pick_commit(struct repository *r,
 			strbuf_addstr(&ctx->message, oid_to_hex(&commit->object.oid));
 			strbuf_addstr(&ctx->message, ")\n");
 		}
-		if (!is_fixup(command))
+		if (is_fixup_flag(command, item->flags) || !is_fixup(command))
 			author = get_author(msg.message);
 	}
 	ctx->have_message = 1;

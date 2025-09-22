@@ -85,6 +85,15 @@ test_expect_success 'simple fixup -C works' '
 	test_commit_message HEAD -m "A2"
 '
 
+test_expect_success 'fixup -C keeps second commit date' '
+	test_when_finished "test_might_fail git rebase --abort" &&
+	git checkout --detach A2 &&
+	get_author HEAD >expect &&
+	FAKE_LINES="1 fixup_-C 2" git rebase -i B &&
+	get_author HEAD >actual &&
+	test_cmp expect actual
+'
+
 test_expect_success 'simple fixup -c works' '
 	test_when_finished "test_might_fail git rebase --abort" &&
 	git checkout --detach A2 &&
@@ -105,9 +114,7 @@ test_expect_success 'fixup -C removes amend! from message' '
 	FAKE_LINES="1 fixup_-C 2" git rebase -i A &&
 	test_cmp_rev HEAD^ A &&
 	test_cmp_rev HEAD^{tree} A1^{tree} &&
-	test_commit_message HEAD expected-message &&
-	get_author HEAD >actual-author &&
-	test_cmp expected-author actual-author
+	test_commit_message HEAD expected-message
 '
 
 test_expect_success 'fixup -C with conflicts gives correct message' '
@@ -181,8 +188,6 @@ test_expect_success 'multiple fixup -c opens editor once' '
 		EXPECT_HEADER_COUNT=4 \
 		git rebase -i A &&
 	test_cmp_rev HEAD^ A &&
-	get_author HEAD >actual-author &&
-	test_cmp expected-author actual-author &&
 	test_commit_message HEAD expected-message
 '
 
