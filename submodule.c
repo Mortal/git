@@ -620,8 +620,11 @@ void show_submodule_diff_summary(struct diff_options *o, const char *path,
 	struct commit *left = NULL, *right = NULL;
 	struct commit_list *merge_bases = NULL;
 	struct repository *sub;
+	int has_sub = 0;
 
 	sub = open_submodule(path);
+	if (sub != NULL) has_sub = 1;
+	else sub = o->repo;
 	show_submodule_header(o, path, one, two, dirty_submodule,
 			      sub, &left, &right, &merge_bases);
 
@@ -646,7 +649,7 @@ out:
 	release_revisions(&rev);
 	clear_commit_marks(left, ~0);
 	clear_commit_marks(right, ~0);
-	if (sub) {
+	if (has_sub) {
 		repo_clear(sub);
 		free(sub);
 	}
@@ -662,8 +665,11 @@ void show_submodule_inline_diff(struct diff_options *o, const char *path,
 	struct child_process cp = CHILD_PROCESS_INIT;
 	struct strbuf sb = STRBUF_INIT;
 	struct repository *sub;
+	int has_sub = 0;
 
 	sub = open_submodule(path);
+	if (sub != NULL) has_sub = 1;
+	else sub = o->repo;
 	show_submodule_header(o, path, one, two, dirty_submodule,
 			      sub, &left, &right, &merge_bases);
 
@@ -737,7 +743,7 @@ done:
 		clear_commit_marks(left, ~0);
 	if (right)
 		clear_commit_marks(right, ~0);
-	if (sub) {
+	if (has_sub) {
 		repo_clear(sub);
 		free(sub);
 	}
