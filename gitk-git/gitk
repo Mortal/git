@@ -388,12 +388,13 @@ proc unmerged_files {files} {
 
 proc parseviewargs {n arglist} {
     global vdatemode vmergeonly vflags vdflags vrevs vfiltered vorigargs env
-    global vinlinediff
+    global vinlinediff vfirstparent
     global worddiff
 
     set vdatemode($n) 0
     set vmergeonly($n) 0
     set vinlinediff($n) 0
+    set vfirstparent($n) 0
     set glflags {}
     set diffargs {}
     set nextisval 0
@@ -456,11 +457,18 @@ proc parseviewargs {n arglist} {
             "--max-count=*" - "--skip=*" - "--since=*" - "--after=*" -
             "--until=*" - "--before=*" - "--max-age=*" - "--min-age=*" -
             "--author=*" - "--committer=*" - "--grep=*" - "-[iE]" -
-            "--remove-empty" - "--first-parent" - "--cherry-pick" -
+            "--remove-empty" - "--cherry-pick" -
             "-S*" - "-G*" - "--pickaxe-all" - "--pickaxe-regex" -
             "--simplify-by-decoration" {
                 # These mean that we get a subset of the commits
                 set filtered 1
+                lappend glflags $arg
+            }
+            "--first-parent" {
+                # This means that we get a subset of the commits, and
+                # we treat merge commits as if they have only one parent
+                set filtered 1
+                set vfirstparent($n) 1
                 lappend glflags $arg
             }
             "-L*" {
@@ -611,6 +619,11 @@ proc start_rev_list {view} {
         set args [concat $args [split $str "\n"]]
     }
     set vcanopt($view) [parseviewargs $view $args]
+
+    # the view's --first-parent mode may have changed if the view was
+    # just edited, which invalidates any running "touching paths"
+    # highlight process
+    restart_file_hl_mode
 
     set files $viewfiles($view)
     if {$vmergeonly($view)} {
@@ -1650,7 +1663,7 @@ proc check_interest {id scripts} {
 
 proc getcommitlines {fd inst view updating}  {
     global cmitlisted leftover
-    global commitidx commitdata vdatemode
+    global commitidx commitdata vdatemode vfirstparent
     global parents children curview hlview
     global idpending ordertok
     global varccommits varcid varctok vtokmod vfilelimit vshortids
@@ -1782,6 +1795,12 @@ proc getcommitlines {fd inst view updating}  {
         }
         if {$listed} {
             set olds [lrange $ids 1 end]
+            if {$vfirstparent($view) && $listed == 1 && [llength $olds] > 1} {
+                # with --first-parent we pretend each commit has only
+                # one parent, so as not to show the other parents as
+                # hollow commits that aren't actually being displayed
+                set olds [list [lindex $olds 0]]
+            }
         } else {
             set olds {}
         }
@@ -4702,6 +4721,8 @@ proc showview {n} {
 
     run refill_reflist
     if {![info exists viewcomplete($n)]} {
+        # start_rev_list -> restart_file_hl_mode picks up the new view's
+        # --first-parent mode once the view is initialized
         getcommits $selid
         return
     }
@@ -4733,6 +4754,11 @@ proc showview {n} {
         set yf [expr {$ytop * 1.0 / $ymax}]
     }
     allcanvs yview moveto $yf
+    # restart the "touching paths" highlight process if this view uses
+    # a different --first-parent mode than the previous view (only
+    # done here, for already-loaded views; for views that still need
+    # to be loaded, restart_file_hl_mode is called from start_rev_list)
+    restart_file_hl_mode
     drawvisible
     if {$row ne {}} {
         selectline $row 0
@@ -4909,6 +4935,32 @@ proc hfiles_change {} {
     }
 }
 
+proc restart_file_hl_mode {} {
+    global filehighlight fhl_firstparent fh_serial highlight_paths fhl_list
+    global vfirstparent curview
+
+    # The diff-tree process used for "touching paths" highlighting runs
+    # with a fixed --first-parent mode, but that mode is a per-view
+    # setting, so its cached answers are only valid for one mode.  If
+    # the current view now uses a different mode, restart the process
+    # right away (rather than with a delay as hfiles_change does, so
+    # that commits drawn below are queried by the new process) and
+    # discard the results obtained with the previous mode.
+    if {![info exists filehighlight]} return
+    if {$fhl_firstparent == [expr {[info exists vfirstparent($curview)] &&
+                                   $vfirstparent($curview)}]} return
+    catch {close $filehighlight}
+    unset filehighlight
+    unset -nocomplain fhighlights
+    set fhl_list {}
+    unbolden
+    unhighlight_filelist
+    set highlight_paths {}
+    after cancel do_file_hl $fh_serial
+    incr fh_serial
+    do_file_hl $fh_serial
+}
+
 proc gdttype_change {name ix op} {
     global gdttype highlight_files findstring findpattern
 
@@ -4988,7 +5040,7 @@ proc makepatterns {l} {
 
 proc do_file_hl {serial} {
     global highlight_files filehighlight highlight_paths gdttype fhl_list
-    global cdup findtype
+    global cdup findtype vfirstparent curview fhl_firstparent
 
     if {$gdttype eq [mc "touching paths:"]} {
         # If "exact" match then convert backslashes to forward slashes.
@@ -5012,7 +5064,17 @@ proc do_file_hl {serial} {
         # must be "containing:", i.e. we're searching commit info
         return
     }
-    set cmd [concat git diff-tree -r -s --stdin $gdtargs]
+    # in --first-parent mode, merges are treated as single-parent
+    # commits, so highlight them based on the diff to their first
+    # parent, rather than never highlighting them at all (without
+    # --diff-merges, diff-tree says nothing about merges)
+    set fhl_firstparent [expr {[info exists vfirstparent($curview)] &&
+                               $vfirstparent($curview)}]
+    if {$fhl_firstparent} {
+        set cmd [concat git diff-tree -r -s --diff-merges=first-parent --stdin $gdtargs]
+    } else {
+        set cmd [concat git diff-tree -r -s --stdin $gdtargs]
+    }
     set filehighlight [safe_open_command_rw $cmd]
     fconfigure $filehighlight -blocking 0
     filerun $filehighlight readfhighlight
@@ -8057,7 +8119,7 @@ proc addtocflist {ids} {
 }
 
 proc diffcmd {ids flags} {
-    global log_showroot nullid nullid2
+    global log_showroot nullid nullid2 vfirstparent curview
 
     set i [lsearch -exact $ids $nullid]
     set j [lsearch -exact $ids $nullid2]
@@ -8094,6 +8156,18 @@ proc diffcmd {ids flags} {
     } else {
         if {$log_showroot} {
             lappend flags --root
+        }
+        if {[info exists vfirstparent($curview)] && $vfirstparent($curview)} {
+            # show the diff from the first parent to the commit, rather
+            # than the combined (--cc) diff that only shows conflicts
+            # (note: "diff-tree -m --first-parent" does not do: -m
+            # emits the diff against *every* parent, so use
+            # --diff-merges=first-parent instead)
+            set k [lsearch -exact $flags --cc]
+            if {$k >= 0} {
+                set flags [lreplace $flags $k $k]
+            }
+            lappend flags --diff-merges=first-parent
         }
         set cmd [concat git diff-tree -r $flags $ids]
     }
